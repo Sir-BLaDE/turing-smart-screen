@@ -381,7 +381,7 @@ STATS:
         Y: 87
         FONT: jetbrains-mono/JetBrainsMono-Bold.ttf
         FONT_SIZE: 18
-        FONT_COLOR: 120, 255, 80
+        FONT_COLOR: 0, 229, 255
         BACKGROUND_IMAGE: background.png
         ALIGN: left
         ANCHOR: la
@@ -437,7 +437,7 @@ STATS:
         Y: 88
         FONT: jetbrains-mono/JetBrainsMono-Bold.ttf
         FONT_SIZE: 150
-        FONT_COLOR: 120, 255, 80
+        FONT_COLOR: 235, 240, 255
         BACKGROUND_IMAGE: background.png
         ALIGN: left
         ANCHOR: la
@@ -455,10 +455,10 @@ STATS:
         MAX_VALUE: 144
         HISTORY_SIZE: 60
         AUTOSCALE: True
-        LINE_COLOR: 120, 255, 80
+        LINE_COLOR: 0, 229, 255
         LINE_WIDTH: 2
         AXIS: False
-        AXIS_COLOR: 120, 255, 80
+        AXIS_COLOR: 0, 229, 255
         AXIS_FONT: roboto/Roboto-Black.ttf
         AXIS_FONT_SIZE: 10
         BACKGROUND_IMAGE: background.png
