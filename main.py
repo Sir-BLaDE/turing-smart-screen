@@ -69,6 +69,11 @@ try:
     from library.log import logger
     import library.scheduler as scheduler
     from library.display import display
+    from library.gamehud_diag import publish as publish_diag
+    try:
+        from library.sensors import sensors_gamehud as gh
+    except Exception:
+        gh = None
 
 except Exception as e:
     print("""Import error: %s
@@ -236,6 +241,98 @@ if __name__ == "__main__":
                 pass
         return "Estado: Desconocido"
 
+    def _tray_power_text(item=None):
+        if not gh:
+            return "POWER: sin datos"
+        try:
+            states = gh._VOLT.get("st", [])
+            ok = sum(1 for state in states if state == "OK")
+            return "POWER: {}/{}".format(ok, len(states))
+        except Exception:
+            return "POWER: sin datos"
+
+    def _tray_provider_text(item=None):
+        if not gh:
+            return "Proveedor: desconocido"
+        try:
+            import library.stats as stats
+            module = getattr(stats, "sensors", None)
+            name = getattr(module, "__name__", "") or "?"
+            return "Proveedor: " + name.replace("sensors_", "")
+        except Exception:
+            return "Proveedor: desconocido"
+
+    def _ctl_command():
+        if getattr(sys, "frozen", False):
+            exe = Path(sys.executable).with_name("gamehudctl.exe")
+            if exe.is_file():
+                return [str(exe)]
+        return [sys.executable, str(MAIN_DIRECTORY / "gamehudctl.py")]
+
+    def _open_console(command):
+        flags = 0
+        if os.name == "nt":
+            flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
+        subprocess.Popen(command, creationflags=flags)
+
+    def on_sensors_tray(icon, item):
+        try:
+            _open_console(_ctl_command() + ["sensors"])
+        except Exception as e:
+            logger.warning("No se pudo abrir el CLI de sensores: %s", e)
+
+    def on_reconnect_tray(icon, item):
+        try:
+            reconnect = getattr(display.lcd, "_ensure_connected", None)
+            if reconnect:
+                reconnect()
+                logger.info("Reconexión USB solicitada desde la bandeja")
+            else:
+                logger.warning("Reconexión no disponible para esta revisión")
+        except Exception as e:
+            logger.warning("Error al reconectar desde la bandeja: %s", e)
+
+    def on_restart_provider_tray(icon, item):
+        if not gh:
+            return
+        try:
+            gh._WALK.update(t=-1e9, v=[])
+            gh._VOLT.update(t=-1e9)
+            gh._LHM.update(tried=False, pc=None, err="")
+            logger.info("Proveedor de sensores reiniciado desde la bandeja")
+        except Exception as e:
+            logger.warning("Error al reiniciar el proveedor: %s", e)
+
+    def on_open_log_tray(icon, item):
+        try:
+            if os.name == "nt":
+                os.startfile(str(MAIN_DIRECTORY / "log.log"))
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(MAIN_DIRECTORY / "log.log")])
+            else:
+                subprocess.Popen(["xdg-open", str(MAIN_DIRECTORY / "log.log")])
+        except Exception as e:
+            logger.warning("No se pudo abrir el log: %s", e)
+
+    def on_copy_diag_tray(icon, item):
+        try:
+            import json
+            import tkinter as tk
+            from library import gamehud_diag
+            data = gamehud_diag.read()
+            if connection_status:
+                data["connection"] = connection_status.read_status_file()
+            text = json.dumps(data, ensure_ascii=False, indent=2)
+            root = tk.Tk()
+            root.withdraw()
+            root.clipboard_clear()
+            root.clipboard_append(text)
+            root.update()
+            root.destroy()
+            logger.info("Diagnóstico copiado al portapapeles")
+        except Exception as e:
+            logger.warning("No se pudo copiar el diagnóstico: %s", e)
+
     try:
         tray_icon = pystray.Icon(
             name='Turing System Monitor',
@@ -243,6 +340,14 @@ if __name__ == "__main__":
             icon=Image.open(MAIN_DIRECTORY / "res/icons/monitor-icon-17865/64.png"),
             menu=pystray.Menu(
                 pystray.MenuItem(lambda item: _tray_status_text(item), None, enabled=False),
+                pystray.MenuItem(lambda item: _tray_power_text(item), None, enabled=False),
+                pystray.MenuItem(lambda item: _tray_provider_text(item), None, enabled=False),
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem('Ver sensores', on_sensors_tray),
+                pystray.MenuItem('Reconectar USB', on_reconnect_tray),
+                pystray.MenuItem('Reiniciar proveedor', on_restart_provider_tray),
+                pystray.MenuItem('Abrir log', on_open_log_tray),
+                pystray.MenuItem('Copiar diagnóstico', on_copy_diag_tray),
                 pystray.Menu.SEPARATOR,
                 pystray.MenuItem('Configurar', on_configure_tray),
                 pystray.Menu.SEPARATOR,
@@ -271,11 +376,12 @@ if __name__ == "__main__":
                             text = f"Turing System Monitor - {msg}"
                         if text != last:
                             tray_icon.title = text
-                            try:
-                                tray_icon.update_menu()
-                            except Exception:
-                                pass
                             last = text
+                        # POWER x/5 y proveedor son dinámicos: refrescar el menú cada segundo
+                        try:
+                            tray_icon.update_menu()
+                        except Exception:
+                            pass
                     except Exception:
                         pass
                     time.sleep(1)
@@ -400,6 +506,23 @@ if __name__ == "__main__":
         clean_stop()
         if args.snapshot:
             sys.exit(0)          # en Windows el modo -t seguiría con el bucle de mensajes
+
+    # Publicar el diagnóstico para gamehudctl (1 Hz, escritura atómica, hilo daemon)
+    if not args.theme_screenshots and not args.snapshot and gh:
+        def _diag_publisher():
+            while not scheduler.STOPPING:
+                try:
+                    payload = gh.diagnostics()
+                    module = getattr(stats, "sensors", None)
+                    name = getattr(module, "__name__", None)
+                    if name:
+                        payload["provider"] = name.replace("sensors_", "")
+                    publish_diag(payload)
+                except Exception:
+                    pass
+                time.sleep(1)
+
+        threading.Thread(target=_diag_publisher, name="GameHUD_diag", daemon=True).start()
 
     # OS-specific tasks
     if tray_icon and platform.system() == "Darwin":  # macOS-specific

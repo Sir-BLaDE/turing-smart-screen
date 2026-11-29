@@ -121,6 +121,44 @@ editor_exe = EXE(
     version='tools\\windows-installer\\pyinstaller-version-info.txt',
 )
 
+# gamehudctl - diagnóstico sin administrador
+
+ctl_a = Analysis(
+    ['gamehudctl.py'],
+    pathex=[],
+    binaries=[],
+    datas=[],
+    hiddenimports=[],
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=[],
+    noarchive=False,
+    optimize=0,
+)
+ctl_pyz = PYZ(ctl_a.pure)
+
+ctl_exe = EXE(
+    ctl_pyz,
+    ctl_a.scripts,
+    [],
+    exclude_binaries=True,
+    name='gamehudctl',
+    debug=True,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    console=True,
+    disable_windowed_traceback=False,
+    argv_emulation=False,
+    target_arch=None,
+    codesign_identity=None,
+    entitlements_file=None,
+    icon=['res\\icons\\monitor-icon-17865\\icon.ico'],
+    contents_directory='.',
+    version='tools\\windows-installer\\pyinstaller-version-info.txt',
+)
+
 # Common collect task
 
 coll = COLLECT(
@@ -133,6 +171,9 @@ coll = COLLECT(
     editor_exe,
     editor_a.binaries,
     editor_a.datas,
+    ctl_exe,
+    ctl_a.binaries,
+    ctl_a.datas,
     strip=False,
     upx=True,
     upx_exclude=[],
