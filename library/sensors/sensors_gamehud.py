@@ -68,6 +68,9 @@ DEMO = os.environ.get("GAMEHUD_DEMO") == "1"
 POWER_STATUS = {"OK": "", "SIN_PERM": "SIN PERM", "SIN_SENS": "SIN SENS",
                 "STALE": "DAT VIEJO", "OUT": "FUERA RGO"}
 _STALE_AFTER = 10.0   # segundos sin lectura LHM antes de marcar "DAT VIEJO"
+# En modo demo un checkout limpio no tiene gamehud_voltages.txt (está en .gitignore): se usan las 5 filas canónicas.
+_DEMO_POWER = [("+12V", "+12V", ""), ("+5V", "+5V", ""), ("Northbridge", "VSoC", ""),
+               ("cpu:Package", "CPU PWR", ""), ("gpu:Package", "GPU PWR", "")]
 
 
 # --------------------------------------------------------------------------- prioridad del proceso
@@ -1669,6 +1672,8 @@ def _picked_voltages():
                     parts = [x.strip() for x in line.split("|")]
                     wanted.append((parts[0], (parts[1] if len(parts) > 1 else "") or None,
                                    parts[2] if len(parts) > 2 else ""))
+    elif DEMO:
+        wanted = list(_DEMO_POWER)
     picked, pos, kind, stats, used = [], [], [], [], set()
 
     def add(hit, lab, spec, opts):
