@@ -11,6 +11,7 @@ on:
       - 'main.py'
       - 'tests/test_gamehudctl.py'
       - 'tests/test_gamehud_diag.py'
+      - 'tests/test_gamehud_diag_sensors.py'
       - 'res/themes/GameHUD/**'
       - '.github/workflows/gamehud-demo.yml'
   pull_request:
@@ -23,6 +24,7 @@ on:
       - 'main.py'
       - 'tests/test_gamehudctl.py'
       - 'tests/test_gamehud_diag.py'
+      - 'tests/test_gamehud_diag_sensors.py'
       - 'res/themes/GameHUD/**'
       - '.github/workflows/gamehud-demo.yml'
 
@@ -49,7 +51,7 @@ jobs:
 
     - name: Tests de gamehudctl y publicación de diagnóstico
       run: |
-        python -m unittest tests.test_gamehudctl tests.test_gamehud_diag -v
+        python -m unittest tests.test_gamehudctl tests.test_gamehud_diag tests.test_gamehud_diag_sensors -v
 
     - name: POWER (5 filas + estados)
       run: |
