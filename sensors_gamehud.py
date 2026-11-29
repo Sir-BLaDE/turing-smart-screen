@@ -1614,18 +1614,9 @@ def _picked_voltages():
             hit = _find_metric(ms, spec)
             if hit is not None and hit[0] in used:
                 hit = None
-            if hit is None:
-                # El sensor configurado no existe en este equipo (p. ej. +12V/+5V/Northbridge sin sensores de placa).
-                # Antes la fila se ocultaba y el panel se quedaba con 2 líneas: ahora se rellena con un sensor libre.
-                text = (lab or spec).lower()
-                unit = "W" if any(k in text for k in ("pwr", "power", "consum")) else "V"
-                cand = [r for r in ms if r[1] not in used and r[3] == unit]
-                if not cand:
-                    cand = [r for r in ms if r[1] not in used]
-                if cand:
-                    h, n, v, u = cand[0]
-                    hit = (n, v, u)
-                    lab = None                     # mostrar el nombre real del sensor de reserva
+            # Se mantienen SIEMPRE las filas y etiquetas configuradas. Si el sensor no está disponible
+            # (p. ej. +12V/+5V/VSoC sin permisos de admin) la fila muestra N/A en vez de ocultarse o
+            # sustituirse por otro sensor: con main.exe elevado LHM debería exponerlo.
             add(hit, lab, spec, opts)
     else:
         for spec, lab, hw in _VOLT_DEFAULT:
