@@ -62,6 +62,14 @@ class GamehudCtlTest(unittest.TestCase):
                          ["+12V", "+5V", "VSoC", "CPU PWR", "GPU PWR"])
         self.assertTrue(all(row["status"] == "OK" for row in data["power"]))
 
+    def test_sensors_text(self):
+        self.write_state()
+        proc = self.run_ctl("sensors")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("+12V", proc.stdout)
+        self.assertIn("GPU PWR", proc.stdout)
+        self.assertIn("LHM/", proc.stdout)
+
     def test_doctor_json(self):
         self.write_state()
         proc = self.run_ctl("doctor", "--json")

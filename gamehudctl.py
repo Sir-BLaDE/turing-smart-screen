@@ -171,11 +171,11 @@ def cmd_sensors(args):
         return 1
     if data["age_s"] is not None:
         print("Proveedor: {} (hace {:.0f}s)".format(data["provider"], data["age_s"]))
-    print("{:<9} {>10} {>4} {<10} {<22}".format("FILA", "VALOR", "UD", "ESTADO", "SENSOR"))
+    print("{:<9} {:>10} {:>4} {:<10} {:<22}".format("FILA", "VALOR", "UD", "ESTADO", "SENSOR"))
     for row in data["power"]:
         value = row["value"]
         text = "{:.3f}".format(value) if isinstance(value, (int, float)) else "-"
-        print("{:<9} {>10} {>4} {<10} {<22}".format(
+        print("{:<9} {:>10} {:>4} {:<10} {:<22}".format(
             row["label"][:9], text, row["unit"][:4], row["status"][:10], row["source"][:22]))
     return 0
 
