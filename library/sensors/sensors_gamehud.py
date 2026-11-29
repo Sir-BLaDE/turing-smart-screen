@@ -1305,7 +1305,16 @@ for _i in range(4):
 
 
 # ---- IP pública de la conexión (o IP local del router), según gamehud_ip.txt
-_IP = {"started": False, "gw": None, "pub": None, "mode": "public", "cfg_t": -1e9, "pub_t": -1e9}
+_IP = {
+    "started": False, "gw": None, "pub": None, "mode": "public",
+    "cfg_t": -1e9, "pub_t": -1e9, "cache": True, "ttl": 600,
+}
+
+_IP_SERVICES = (
+    "https://api.ipify.org",
+    "https://icanhazip.com",
+    "https://ifconfig.me/ip",
+)
 
 
 def _ip_cfg():
@@ -1319,8 +1328,15 @@ def _ip_cfg():
                 line = line.strip()
                 if line and not line.startswith("#") and "=" in line:
                     k, v = [x.strip().lower() for x in line.split("=", 1)]
-                    if k == "mode" and v in ("gateway", "public"):
+                    if k == "mode" and v in ("gateway", "public", "refresh"):
                         _IP["mode"] = v
+                    elif k == "ip_cache_enabled":
+                        _IP["cache"] = v in ("yes", "true", "1", "on")
+                    elif k == "ip_cache_duration":
+                        try:
+                            _IP["ttl"] = max(60, int(v))
+                        except ValueError:
+                            pass
     except OSError:
         pass
 
@@ -1348,9 +1364,21 @@ def _default_gateway():
 
 
 def _public_ip():
+    """IP pública probando varios servicios; api.ipify.org puede estar bloqueado."""
     import urllib.request
-    with urllib.request.urlopen("https://api.ipify.org", timeout=6) as r:
-        return r.read().decode().strip()[:15]
+    last_error = None
+    for url in _IP_SERVICES:
+        try:
+            with urllib.request.urlopen(url, timeout=6) as r:
+                ip = r.read().decode("ascii", "replace").strip().splitlines()[0][:15]
+            if ip and "." in ip:
+                return ip
+        except Exception as e:  # noqa
+            last_error = e
+            continue
+    if last_error:
+        raise last_error
+    raise RuntimeError("ningún servicio de IP respondió")
 
 
 def _ip_loop():
@@ -1362,13 +1390,15 @@ def _ip_loop():
             except Exception as e:  # noqa
                 logger.debug("GameHUD: puerta de enlace: %s", e)
                 _IP["gw"] = None
-        if _IP["mode"] == "public" and time.monotonic() - _IP["pub_t"] > 600:   # la IP pública se pide cada 10 min
-            _IP["pub_t"] = time.monotonic()
-            try:
-                _IP["pub"] = _public_ip()
-            except Exception as e:  # noqa
-                logger.debug("GameHUD: IP pública: %s", e)
-                _IP["pub_t"] = time.monotonic() - 540                           # y si falla, reintenta en 1 min
+        if _IP["mode"] in ("public", "refresh"):
+            ttl = 0 if _IP["mode"] == "refresh" or not _IP["cache"] else _IP["ttl"]
+            if time.monotonic() - _IP["pub_t"] > ttl:
+                _IP["pub_t"] = time.monotonic()
+                try:
+                    _IP["pub"] = _public_ip()
+                except Exception as e:  # noqa
+                    logger.debug("GameHUD: IP pública: %s", e)
+                    _IP["pub_t"] = time.monotonic() - max(0, ttl - 60)
         time.sleep(20)
 
 
@@ -1377,9 +1407,12 @@ class HudRouterIp(_TextOnly):
         if not _IP["started"]:
             _IP["started"] = True
             threading.Thread(target=_ip_loop, name="GameHUD_ip", daemon=True).start()
-        if _IP["mode"] == "public":
-            return f"WAN {_IP['pub'] or '---'}"
-        return f"GW  {_IP['gw'] or '---'}"
+        if _IP["mode"] in ("public", "refresh"):
+            val = f"WAN {_IP['pub'] or '---'}"
+        else:
+            val = f"GW  {_IP['gw'] or '---'}"
+        logger.info("HudRouterIp: %s", val)
+        return val
 
 
 # --------------------------------------------------------------------------- voltajes (LHM)
