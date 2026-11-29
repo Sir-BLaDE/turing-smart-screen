@@ -39,6 +39,11 @@ PATH = sys.path[0]
 MAIN_DIRECTORY = Path(__file__).parent.parent.resolve()
 FONTS_DIR = str(MAIN_DIRECTORY / "res" / "fonts") + "/"
 CONFIG_DATA = load_yaml(MAIN_DIRECTORY / "config.yaml")
+# GameHUD --demo/--snapshot/--dump-sensors: simular pantalla y sensores sin tocar config.yaml ni pedir admin.
+if os.environ.get("GAMEHUD_SIMU") == "1":
+    CONFIG_DATA["display"]["REVISION"] = "SIMU"
+if os.environ.get("GAMEHUD_DEMO") == "1":
+    CONFIG_DATA["config"]["HW_SENSORS"] = "STATIC"
 THEME_DEFAULT = load_yaml(MAIN_DIRECTORY / "res/themes/default.yaml")
 THEME_DATA = None
 

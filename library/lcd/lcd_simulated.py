@@ -68,7 +68,7 @@ class LcdSimulated(LcdComm):
         try:
             self.webServer = HTTPServer(("localhost", WEBSERVER_PORT), SimulatedLcdWebServer)
             logger.debug("To see your simulated screen, open http://%s:%d in a browser" % ("localhost", WEBSERVER_PORT))
-            threading.Thread(target=self.webServer.serve_forever).start()
+            threading.Thread(target=self.webServer.serve_forever, daemon=True).start()
         except OSError:
             logger.error("Error starting webserver! An instance might already be running on port %d." % WEBSERVER_PORT)
 

@@ -43,6 +43,13 @@ try:
 except Exception:
     pass
 
+# GameHUD: las opciones de demo/señalización se aplican ANTES de importar config, display y sensores.
+# Así no se necesita hardware, cambio de config.yaml ni permisos de administrador.
+_GAMEHUD_CLI = any(a in sys.argv for a in ("--demo", "--snapshot", "--dump-sensors"))
+if _GAMEHUD_CLI:
+    os.environ["GAMEHUD_SIMU"] = "1"
+    os.environ["GAMEHUD_DEMO"] = "1"
+
 try:
     import argparse
     import atexit
@@ -78,6 +85,11 @@ try:
 except:
     # If pystray cannot be loaded do not stop the program, just ignore it. The tray icon will not be displayed.
     pass
+
+if _GAMEHUD_CLI:
+    # Un icono de bandeja run_detached mantiene el proceso vivo: los modos --demo/--snapshot/--dump-sensors
+    # deben terminar solos. Al dejar pystray a None el bloque de bandeja cae en su except y se omite.
+    pystray = None
 
 MAIN_DIRECTORY = Path(__file__).resolve().parent
 DELAY_BETWEEN_THREADS = 0.25
@@ -281,7 +293,33 @@ if __name__ == "__main__":
         default=None,
         help="Run n iterations in automated mode to generate themes screenshots."
     )
+    parser.add_argument(
+        "--demo", action="store_true",
+        help="GameHUD: simulated screen + synthetic sensors (no hardware, no admin)."
+    )
+    parser.add_argument(
+        "--snapshot", metavar="PATH", default=None,
+        help="GameHUD: render a few iterations and save screencap to PATH, then exit."
+    )
+    parser.add_argument(
+        "--dump-sensors", action="store_true",
+        help="GameHUD: print POWER rows and status as JSON, then exit."
+    )
     args = parser.parse_args()
+
+    if args.dump_sensors:
+        import json
+        from library.sensors import sensors_gamehud as gh
+        rows = gh._picked_voltages()
+        print(json.dumps({
+            "demo": gh.DEMO,
+            "power": [{"label": r[0],
+                       "value": (r[1] if r[1] == r[1] else None),
+                       "unit": r[2],
+                       "status": gh._VOLT.get("st", [])[i] if i < len(gh._VOLT.get("st", [])) else "SIN_SENS"}
+                      for i, r in enumerate(rows)],
+        }, ensure_ascii=False, indent=2))
+        sys.exit(0)
 
     # Set the different stopping event handlers, to send a complete frame to the LCD before exit
     atexit.register(on_clean_exit)
@@ -298,7 +336,7 @@ if __name__ == "__main__":
     display.initialize_display()
 
     # Start serial queue handler
-    if not args.theme_screenshots:
+    if not args.theme_screenshots and not args.snapshot:
         scheduler.QueueHandler()
 
     # Create all static images
@@ -308,14 +346,14 @@ if __name__ == "__main__":
     display.display_static_text()
 
     # Wait for static images/text to be displayed before starting monitoring (to avoid filling the queue while waiting)
-    if not args.theme_screenshots:
+    if not args.theme_screenshots and not args.snapshot:
         wait_for_empty_queue(10)
 
     # Start sensor scheduled reading. Avoid starting them all at the same time to optimize load
     logger.info("Starting system monitoring")
     import library.stats as stats
 
-    if not args.theme_screenshots:
+    if not args.theme_screenshots and not args.snapshot:
         scheduler.CPUPercentage(); time.sleep(DELAY_BETWEEN_THREADS)
         scheduler.CPUFrequency(); time.sleep(DELAY_BETWEEN_THREADS)
         scheduler.CPULoad(); time.sleep(DELAY_BETWEEN_THREADS)
@@ -332,9 +370,10 @@ if __name__ == "__main__":
         scheduler.WeatherStats(); time.sleep(DELAY_BETWEEN_THREADS)
         scheduler.PingStats(); time.sleep(DELAY_BETWEEN_THREADS)
     else:
-        logger.info("Theme screenshots mode enabled - program will run %d iterations then close." % args.theme_screenshots)
+        iterations = args.theme_screenshots or 8   # --snapshot sin -t: 8 pasadas para llenar históricos
+        logger.info("Theme screenshots mode enabled - program will run %d iterations then close." % iterations)
         # Run a predefined number of time to generate theme screenshot then close
-        for i in range(0, args.theme_screenshots):
+        for i in range(0, iterations):
             logger.debug("Iteration #" + str(i))
             stats.CPU.percentage()
             stats.CPU.frequency()
@@ -350,8 +389,17 @@ if __name__ == "__main__":
             stats.Custom.stats()
             stats.Weather.stats()
             stats.Ping.stats()
+        if args.snapshot:
+            import shutil
+            target = Path(args.snapshot)
+            if target.parent and not target.parent.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile("screencap.png", str(target))
+            logger.info("GameHUD: captura guardada en %s", target)
         logger.debug("Finished theme generation, program will close.")
         clean_stop()
+        if args.snapshot:
+            sys.exit(0)          # en Windows el modo -t seguiría con el bucle de mensajes
 
     # OS-specific tasks
     if tray_icon and platform.system() == "Darwin":  # macOS-specific

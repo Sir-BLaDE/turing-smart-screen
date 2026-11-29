@@ -1,0 +1,72 @@
+name: GameHUD - demo, snapshot y POWER
+
+on:
+  push:
+    paths:
+      - 'library/sensors/sensors_gamehud.py'
+      - 'library/config.py'
+      - 'main.py'
+      - 'res/themes/GameHUD/**'
+      - '.github/workflows/gamehud-demo.yml'
+  pull_request:
+    paths:
+      - 'library/sensors/sensors_gamehud.py'
+      - 'library/config.py'
+      - 'main.py'
+      - 'res/themes/GameHUD/**'
+      - '.github/workflows/gamehud-demo.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gamehud-demo:
+    name: Renderizar y verificar GameHUD sin hardware
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v7
+    - name: Set up Python 3.x
+      uses: actions/setup-python@v7
+      with:
+        python-version: "3.14"
+
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        python -m pip install -r requirements.txt
+
+    - name: POWER (5 filas + estados)
+      run: |
+        python main.py --dump-sensors > power.json
+        cat power.json
+        python - <<'PY'
+        import json
+        d = json.load(open("power.json", encoding="utf-8"))
+        rows = d["power"]
+        assert len(rows) == 5, f"Se esperaban 5 filas POWER, hay {len(rows)}"
+        assert [r["label"] for r in rows] == ["+12V", "+5V", "VSoC", "CPU PWR", "GPU PWR"], rows
+        assert all(r["status"] == "OK" for r in rows), rows
+        assert all(r["value"] is not None for r in rows), rows
+        print("POWER OK:", rows)
+        PY
+
+    - name: Snapshot 1280x800 en modo demo
+      run: |
+        python main.py --demo --snapshot gamehud-demo.png
+        python - <<'PY'
+        from PIL import Image
+        im = Image.open("gamehud-demo.png")
+        print("Snapshot:", im.size, im.mode)
+        assert im.size == (1280, 800), f"Tamaño inesperado: {im.size}"
+        assert im.getbbox() is not None, "Imagen vacía"
+        PY
+
+    - name: Archive snapshot
+      uses: actions/upload-artifact@v7
+      with:
+        name: gamehud-demo-snapshot
+        path: |
+          gamehud-demo.png
+          power.json
