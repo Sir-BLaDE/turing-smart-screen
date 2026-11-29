@@ -1598,34 +1598,43 @@ def _picked_voltages():
                     parts = [x.strip() for x in line.split("|")]
                     wanted.append((parts[0], (parts[1] if len(parts) > 1 else "") or None,
                                    parts[2] if len(parts) > 2 else ""))
-    picked, pos, kind = [], [], []
+    picked, pos, kind, used = [], [], [], set()
+
+    def add(hit, lab, spec, opts):
+        if hit is not None:
+            used.add(hit[0])
+        picked.append((lab or (hit[0] if hit else spec.split(",")[0].strip()),
+                       hit[1] if hit else float("nan"), hit[2] if hit else "V"))
+        g = _parse_gauge(spec, opts)
+        pos.append(_gauge_pos(hit[1] if hit else None, g))
+        kind.append(g[0] if g else None)
+
     if wanted:
         for spec, lab, opts in wanted[:POWER_ROWS]:
             hit = _find_metric(ms, spec)
-            if hit is None and ms:                           # LHM ya responde pero no tiene ese sensor: se oculta la fila
-                if spec not in _HIDDEN:
-                    _HIDDEN.add(spec)
-                    logger.info("GameHUD: fila POWER oculta (sin sensor): %s", spec)
-                continue
-            picked.append((lab or (hit[0] if hit else spec.split(",")[0].strip()),
-                           hit[1] if hit else float("nan"), hit[2] if hit else "V"))
-            g = _parse_gauge(spec, opts)
-            pos.append(_gauge_pos(hit[1] if hit else None, g))
-            kind.append(g[0] if g else None)
+            if hit is not None and hit[0] in used:
+                hit = None
+            if hit is None:
+                # El sensor configurado no existe en este equipo (p. ej. +12V/+5V/Northbridge sin sensores de placa).
+                # Antes la fila se ocultaba y el panel se quedaba con 2 líneas: ahora se rellena con un sensor libre.
+                text = (lab or spec).lower()
+                unit = "W" if any(k in text for k in ("pwr", "power", "consum")) else "V"
+                cand = [r for r in ms if r[1] not in used and r[3] == unit]
+                if not cand:
+                    cand = [r for r in ms if r[1] not in used]
+                if cand:
+                    h, n, v, u = cand[0]
+                    hit = (n, v, u)
+                    lab = None                     # mostrar el nombre real del sensor de reserva
+            add(hit, lab, spec, opts)
     else:
         for spec, lab, hw in _VOLT_DEFAULT:
             hit = _find_metric(ms, spec, hw)
-            if hit and len(picked) < POWER_ROWS:
-                picked.append((lab or hit[0], hit[1], hit[2]))
-                g = _parse_gauge({"package": "cpu:package" if hw == "Cpu" else "gpu:package"}.get(spec, spec), "")
-                pos.append(_gauge_pos(hit[1], g))
-                kind.append(g[0] if g else None)
-        for h, n, v, u in ms:                              # si faltan, se completa con voltajes de la placa
-            if len(picked) < POWER_ROWS and u == "V" and v > 0.2 and h == "Motherboard" and n not in [p[0] for p in picked]:
-                picked.append((n, v, u))
-                g = _parse_gauge(n, "")
-                pos.append(_gauge_pos(v, g))
-                kind.append(g[0] if g else None)
+            if hit and hit[0] not in used and len(picked) < POWER_ROWS:
+                add(hit, lab, spec, "")
+        for h, n, v, u in ms:                      # si faltan, se completa con voltajes disponibles
+            if len(picked) < POWER_ROWS and n not in used and u == "V" and v > 0.2:
+                add((n, v, u), None, n, "")
     _VOLT["v"], _VOLT["pos"], _VOLT["kind"] = picked, pos, kind
     return picked
 

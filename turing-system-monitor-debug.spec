@@ -66,6 +66,7 @@ main_exe = EXE(
     exclude_binaries=True,
     name='main',
     debug=True,
+    uac_admin=True,
     bootloader_ignore_signals=False,
     strip=False,
     upx=True,
