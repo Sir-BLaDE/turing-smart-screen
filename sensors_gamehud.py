@@ -1441,7 +1441,7 @@ class HudRouterIp(_TextOnly):
 
 # --------------------------------------------------------------------------- voltajes (LHM)
 _LHM = {"tried": False, "pc": None, "err": ""}
-_VOLT = {"t": -1e9, "v": [], "pos": [], "kind": [], "st": []}
+_VOLT = {"t": -1e9, "v": [], "pos": [], "kind": [], "st": [], "src": []}
 
 
 def _lhm_computer():
@@ -1674,7 +1674,7 @@ def _picked_voltages():
                                    parts[2] if len(parts) > 2 else ""))
     elif DEMO:
         wanted = list(_DEMO_POWER)
-    picked, pos, kind, stats, used = [], [], [], [], set()
+    picked, pos, kind, stats, source, used = [], [], [], [], [], set()
 
     def add(hit, lab, spec, opts):
         if hit is not None:
@@ -1685,6 +1685,7 @@ def _picked_voltages():
         pos.append(_gauge_pos(hit[2] if hit else None, g))
         kind.append(g[0] if g else None)
         stats.append(_row_status(hit, g))
+        source.append("{}:{}".format(hit[0], hit[1]) if hit else "-")
 
     if wanted:
         for spec, lab, opts in wanted[:POWER_ROWS]:
@@ -1703,8 +1704,27 @@ def _picked_voltages():
         for h, n, v, u in ms:                      # si faltan, se completa con voltajes disponibles
             if len(picked) < POWER_ROWS and (h, n) not in used and u == "V" and v > 0.2:
                 add((h, n, v, u), None, n, "")
-    _VOLT["v"], _VOLT["pos"], _VOLT["kind"], _VOLT["st"] = picked, pos, kind, stats
+    _VOLT["v"], _VOLT["pos"], _VOLT["kind"], _VOLT["st"], _VOLT["src"] = picked, pos, kind, stats, source
     return picked
+
+
+def diagnostics():
+    """Instantáneo para ``gamehudctl sensors``: 5 filas con etiqueta, estado y sensor usado."""
+    rows = _picked_voltages()
+    age = None if _VOLT["t"] <= 0 else time.monotonic() - _VOLT["t"]
+    power = []
+    for index, (label, value, unit) in enumerate(rows):
+        power.append({
+            "label": label,
+            "value": value if value == value else None,   # NaN -> null en JSON
+            "unit": unit,
+            "status": _VOLT["st"][index] if index < len(_VOLT["st"]) else "SIN DATOS",
+            "source": _VOLT["src"][index] if index < len(_VOLT["src"]) else "-",
+            "age_s": round(age, 2) if age is not None else None,
+        })
+    provider = "DEMO" if DEMO else ("LHMDLL" if _LHM["pc"] is not None else "LHM")
+    errors = [_LHM["err"]] if _LHM.get("err") else []
+    return {"provider": provider, "power": power, "errors": errors}
 
 
 def _volt_kind(name):

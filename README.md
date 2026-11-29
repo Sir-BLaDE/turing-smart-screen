@@ -24,6 +24,19 @@ Esta rama contiene la version personalizada para **TURZX 8" (1280x800, `REVISION
 2. Ejecuta `configure.exe` y verifica `COM_PORT: AUTO`, `REVISION: TUR_USB`, `THEME: GameHUD`, `HW_SENSORS: AUTO`.
 3. Ejecuta `main.exe`. Se queda en la bandeja y el icono muestra el estado de conexion.
 
+### Diagnostico sin administrador
+
+`gamehudctl.exe` lee el estado que publica `main.exe` (no necesita UAC ni abrir el puerto):
+
+```
+gamehudctl.exe status              # conexion USB
+gamehudctl.exe sensors             # las 5 filas POWER, estado y sensor usado
+gamehudctl.exe doctor              # comprobaciones + ultimas lineas del log
+gamehudctl.exe sensors --json      # misma informacion en JSON
+```
+
+En el menu de la bandeja hay accesos directos a **Ver sensores**, **Reconectar USB**, **Reiniciar proveedor**, **Abrir log** y **Copiar diagnostico**, ademas del estado y `POWER x/5`.
+
 ### Notas
 
 - Si existe una tarea programada antigua llamada `\GameHUD` que apunta a una ruta eliminada, borrala como administrador: `schtasks /Delete /TN "GameHUD" /F`.
