@@ -56,10 +56,18 @@ CORE_FALL = 0.12      # ...y cuánto baja (menor = caída más suave); pon ambos
 ALERT_FLASH = True    # borde rojo parpadeante cuando la temperatura de CPU/GPU llega a crítico (False = desactivado)
 COALESCE_MS = 40      # junta los cambios de pantalla y manda UN fotograma cada ~40 ms (0 = desactivado)
 _LEVELS = {}          # ALERT_FMT -> (nivel 0/1/2, texto, instante): lo que alimenta el indicador de estado de la cabecera
+_HYST = {}            # histéresis: nivel anterior por ALERT_FMT (solo si el tema define HYST)
 WX_CHARS = 18         # caracteres del tiempo que caben antes del indicador de estado (igual que en el instalador)
 _ALERT = {"t": -1e9}  # última vez que un elemento con ALERT_FLASH estuvo en estado crítico
 _STATE = {}           # estado por clase (por si el proyecto recrea las instancias)
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+# Modo demo (main.py --demo): el panel POWER usa valores sintéticos y no depende de LHM ni de admin.
+DEMO = os.environ.get("GAMEHUD_DEMO") == "1"
+# Estados de cada fila del panel POWER (máximo 9 caracteres para caber en 256 px a 22 px).
+POWER_STATUS = {"OK": "", "SIN_PERM": "SIN PERM", "SIN_SENS": "SIN SENS",
+                "STALE": "DAT VIEJO", "OUT": "FUERA RGO"}
+_STALE_AFTER = 10.0   # segundos sin lectura LHM antes de marcar "DAT VIEJO"
 
 
 # --------------------------------------------------------------------------- prioridad del proceso
@@ -261,11 +269,24 @@ def _install_threshold_colors():
 
         def level(td, v):
             crit, warn, cb, wb = num(td, "CRIT_AT"), num(td, "WARN_AT"), num(td, "CRIT_BELOW"), num(td, "WARN_BELOW")
-            if (crit is not None and v >= crit) or (cb is not None and v <= cb):
-                return 2
-            if (warn is not None and v >= warn) or (wb is not None and v <= wb):
-                return 1
-            return 0
+            cur = 2 if ((crit is not None and v >= crit) or (cb is not None and v <= cb)) else \
+                  1 if ((warn is not None and v >= warn) or (wb is not None and v <= wb)) else 0
+            h = num(td, "HYST")
+            if not h or h <= 0:
+                return cur
+            # Con histéresis un nivel solo baja cuando el valor se aleja del umbral lo suficiente:
+            # evita el parpadeo amarillo/rojo cuando el sensor oscila alrededor del límite.
+            key = td.get("ALERT_FMT") or (td.get("X"), td.get("Y"))
+            prev = _HYST.get(key, 0)
+            if cur >= prev:
+                _HYST[key] = cur
+                return cur
+            stay = ((prev == 2 and ((crit is not None and v >= crit - h) or (cb is not None and v <= cb + h))) or
+                    (prev == 1 and ((warn is not None and v >= warn - h) or (wb is not None and v <= wb + h))))
+            if stay:
+                return prev
+            _HYST[key] = cur
+            return cur
 
         def recolor(td, v, key):
             if v is None:
@@ -1417,7 +1438,7 @@ class HudRouterIp(_TextOnly):
 
 # --------------------------------------------------------------------------- voltajes (LHM)
 _LHM = {"tried": False, "pc": None, "err": ""}
-_VOLT = {"t": -1e9, "v": [], "pos": []}
+_VOLT = {"t": -1e9, "v": [], "pos": [], "kind": [], "st": []}
 
 
 def _lhm_computer():
@@ -1447,10 +1468,36 @@ def _lhm_computer():
     return _LHM["pc"]
 
 
-_WALK = {"v": [], "started": False}
+_WALK = {"v": [], "started": False, "t": -1e9}
+
+# Fotografía sintética para --demo/--snapshot/--dump-sensors: mismos nombres que expone LHM, sin admin ni hardware.
+_DEMO_ROWS = [
+    ("Motherboard", "Voltage", "+12V", 12.048),
+    ("Motherboard", "Voltage", "+5V", 5.027),
+    ("Motherboard", "Voltage", "Northbridge", 1.187),
+    ("Motherboard", "Voltage", "+3.3V", 3.312),
+    ("Motherboard", "Temperature", "System", 38.0),
+    ("Cpu", "Power", "Package", 87.4),
+    ("Cpu", "Clock", "Core #0", 4850.0),
+    ("Cpu", "Temperature", "Package", 67.3),
+    ("Cpu", "Fan", "CPU", 1180.0),
+    ("Gpu", "Power", "Package", 143.6),
+    ("Gpu", "Clock", "Core", 1950.0),
+    ("Gpu", "Clock", "Memory", 9000.0),
+    ("Gpu", "Temperature", "GPU Core", 61.0),
+    ("Gpu", "Fan", "GPU", 1450.0),
+    ("Gpu", "SmallData", "Memory Used", 12288.0),
+    ("Gpu", "SmallData", "Memory Total", 24576.0),
+]
+
+if DEMO:                                      # primera foto ya disponible, sin esperar al hilo
+    _WALK["v"] = list(_DEMO_ROWS)
+    _WALK["t"] = time.monotonic()
 
 
 def _lhm_collect():
+    if DEMO:
+        return list(_DEMO_ROWS)
     out = []
     pc = _lhm_computer()
     if pc is not None:
@@ -1472,6 +1519,8 @@ def _lhm_loop():
     while True:
         try:
             _WALK["v"] = _lhm_collect()
+            if _WALK["v"]:
+                _WALK["t"] = time.monotonic()
         except Exception as e:  # noqa
             logger.debug("GameHUD: lectura LHM: %s", e)
         time.sleep(1.0)
@@ -1520,8 +1569,10 @@ _HWPREFIX = {"cpu": "Cpu", "gpu": "Gpu", "mb": "Motherboard"}
 
 
 def _find_metric(ms, spec, hw=None):
-    """Primer sensor cuyo nombre contenga alguna de las alternativas de 'spec' (separadas por comas, por orden).
-    Cada alternativa puede llevar un prefijo cpu: / gpu: / mb: para limitarla a ese hardware."""
+    """Primera métrica (hardware, nombre, valor, unidad) cuyo nombre contenga alguna alternativa de 'spec'.
+    Cada alternativa puede llevar un prefijo cpu: / gpu: / mb: para limitarla a ese hardware.
+    Se devuelve también el hardware porque CPU y GPU pueden llamarse igual ('Package') y no deben
+    descartarse mutuamente al elegir las filas del panel POWER."""
     for alt in [x.strip() for x in spec.split(",") if x.strip()]:
         h2 = hw
         pre, sep, rest = alt.partition(":")
@@ -1529,7 +1580,7 @@ def _find_metric(ms, spec, hw=None):
             h2, alt = _HWPREFIX[pre.strip().lower()], rest.strip()
         for h, n, v, u in ms:
             if (h2 is None or h.startswith(h2)) and alt.lower() in n.lower():
-                return n, v, u
+                return h, n, v, u
     return None
 
 
@@ -1581,8 +1632,28 @@ def _gauge_pos(value, g):
     return max(0.0, min(100.0, pos))
 
 
+def _row_status(hit, g):
+    """OK | SIN_PERM | SIN_SENS | STALE | OUT para una fila del panel POWER."""
+    if hit is None:
+        err = (_LHM.get("err") or "").lower()
+        if any(k in err for k in ("access", "denied", "permission", "unauthorized", "0x80070005")):
+            return "SIN_PERM"
+        return "SIN_SENS"
+    if _WALK["t"] < 0 or time.monotonic() - _WALK["t"] > _STALE_AFTER:
+        return "STALE"
+    v = hit[2]
+    if g and v == v:
+        if g[0] == "tol":
+            lo, hi = g[1] * (1 - g[2] / 100.0), g[1] * (1 + g[2] / 100.0)
+            if v < lo or v > hi:
+                return "OUT"
+        elif g[0] == "max" and v > g[1] * 1.2:
+            return "OUT"
+    return "OK"
+
+
 def _picked_voltages():
-    """[(etiqueta, valor, unidad)] de las filas del panel POWER (la posición de cada medidor queda en _VOLT['pos'])."""
+    """[(etiqueta, valor, unidad)] de las filas del panel POWER (posición, tipo y estado en _VOLT)."""
     now = time.monotonic()
     if now - _VOLT["t"] < 1.0:
         return _VOLT["v"]
@@ -1598,35 +1669,36 @@ def _picked_voltages():
                     parts = [x.strip() for x in line.split("|")]
                     wanted.append((parts[0], (parts[1] if len(parts) > 1 else "") or None,
                                    parts[2] if len(parts) > 2 else ""))
-    picked, pos, kind, used = [], [], [], set()
+    picked, pos, kind, stats, used = [], [], [], [], set()
 
     def add(hit, lab, spec, opts):
         if hit is not None:
-            used.add(hit[0])
-        picked.append((lab or (hit[0] if hit else spec.split(",")[0].strip()),
-                       hit[1] if hit else float("nan"), hit[2] if hit else "V"))
+            used.add((hit[0], hit[1]))
+        picked.append((lab or (hit[1] if hit else spec.split(",")[0].strip()),
+                       hit[2] if hit else float("nan"), hit[3] if hit else "V"))
         g = _parse_gauge(spec, opts)
-        pos.append(_gauge_pos(hit[1] if hit else None, g))
+        pos.append(_gauge_pos(hit[2] if hit else None, g))
         kind.append(g[0] if g else None)
+        stats.append(_row_status(hit, g))
 
     if wanted:
         for spec, lab, opts in wanted[:POWER_ROWS]:
             hit = _find_metric(ms, spec)
-            if hit is not None and hit[0] in used:
+            if hit is not None and (hit[0], hit[1]) in used:
                 hit = None
             # Se mantienen SIEMPRE las filas y etiquetas configuradas. Si el sensor no está disponible
-            # (p. ej. +12V/+5V/VSoC sin permisos de admin) la fila muestra N/A en vez de ocultarse o
-            # sustituirse por otro sensor: con main.exe elevado LHM debería exponerlo.
+            # (p. ej. +12V/+5V/VSoC sin permisos de admin) la fila muestra su estado en vez de ocultarse
+            # o sustituirse por otro sensor: con main.exe elevado LHM debería exponerlo.
             add(hit, lab, spec, opts)
     else:
         for spec, lab, hw in _VOLT_DEFAULT:
             hit = _find_metric(ms, spec, hw)
-            if hit and hit[0] not in used and len(picked) < POWER_ROWS:
+            if hit and (hit[0], hit[1]) not in used and len(picked) < POWER_ROWS:
                 add(hit, lab, spec, "")
         for h, n, v, u in ms:                      # si faltan, se completa con voltajes disponibles
-            if len(picked) < POWER_ROWS and n not in used and u == "V" and v > 0.2:
-                add((n, v, u), None, n, "")
-    _VOLT["v"], _VOLT["pos"], _VOLT["kind"] = picked, pos, kind
+            if len(picked) < POWER_ROWS and (h, n) not in used and u == "V" and v > 0.2:
+                add((h, n, v, u), None, n, "")
+    _VOLT["v"], _VOLT["pos"], _VOLT["kind"], _VOLT["st"] = picked, pos, kind, stats
     return picked
 
 
@@ -1649,9 +1721,16 @@ class _Volt(_Hud):
         r = self._row()
         return r[1] if r else 0.0
 
+    def _status(self):
+        self._row()
+        st = _VOLT.get("st", [])
+        return st[self.IDX] if self.IDX < len(st) else "SIN_SENS"
+
     def as_numeric(self) -> float:
         """Posición 0-100 en el medidor de la fila (NaN = nada que dibujar)."""
         self._row()
+        if self._status() != "OK":
+            return float("nan")
         pos = _VOLT.get("pos", [])
         p = pos[self.IDX] if self.IDX < len(pos) else None
         return float("nan") if p is None else _gate(f"volt{self.IDX}", p, 0.8, 10.0)
@@ -1661,9 +1740,12 @@ class _Volt(_Hud):
         if r is None:
             return "SIN DATOS LHM" if self.IDX == 0 else " "
         n, v, u = r
+        st = self._status()
+        if st != "OK":
+            return f"{n[:8]:<8}{POWER_STATUS[st]:>9}"
         if math.isnan(v):
-            return f"{n[:11]:<11}   N/A"
-        return f"{n[:11]:<11}" + {"V": f"{v:6.3f} V", "W": f"{v:6.1f} W", "A": f"{v:6.2f} A"}[u]
+            return f"{n[:8]:<8}{'N/A':>9}"
+        return f"{n[:8]:<8}" + {"V": f"{v:6.3f} V", "W": f"{v:6.1f} W", "A": f"{v:6.2f} A"}[u]
 
 
 class HudVolt1(_Volt): IDX = 0
@@ -2014,7 +2096,7 @@ class _CoreVolt(_Hud):
 
 def cpu_vcore():
     hit = _find_metric(all_metrics(), "vcore", "Motherboard")
-    return hit[1] if hit else None
+    return hit[2] if hit else None
 
 
 def gpu_vcore():
