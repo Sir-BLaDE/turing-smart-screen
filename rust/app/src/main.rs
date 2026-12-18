@@ -153,6 +153,10 @@ fn main() {
     let mut cmd = Command::new(&program);
     cmd.args(&prefix);
     cmd.env("GAMEHUD_RUST_FRONTDOOR", "1");
+    // Run from executable directory so legacy main finds its assets/config.
+    if let Some(dir) = env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
+        cmd.current_dir(dir);
+    }
     // CLI demo modes: force simulated env like Python does.
     if prefer_python {
         cmd.env("GAMEHUD_SIMU", "1");
