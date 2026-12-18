@@ -118,12 +118,51 @@ fn try_native_snapshot(rest: &[String]) -> Option<i32> {
     }
 }
 
+
+
+#[cfg(windows)]
+fn is_admin() -> bool {
+    #[link(name = "shell32")]
+    unsafe extern "system" { fn IsUserAnAdmin() -> i32; }
+    unsafe { IsUserAnAdmin() != 0 }
+}
+#[cfg(not(windows))]
+fn is_admin() -> bool { false }
+
+#[cfg(windows)]
+fn relaunch_self_elevated(args: &[String]) -> i32 {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    fn wide(s: &str) -> Vec<u16> { OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect() }
+    fn quote(a: &str) -> String {
+        if a.is_empty() || a.chars().any(|c| c==' ' || c=='\t' || c=='"') {
+            format!("\"{}\"", a.replace('"', "\\\""))
+        } else { a.to_string() }
+    }
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn ShellExecuteW(hwnd: isize, op: *const u16, file: *const u16, params: *const u16, dir: *const u16, show: i32) -> isize;
+    }
+    let exe = match env::current_exe() { Ok(p) => p.to_string_lossy().to_string(), Err(e) => { eprintln!("gamehud-app: no se pudo resolver exe: {e}"); return 1; } };
+    let params = args.iter().map(|a| quote(a)).collect::<Vec<_>>().join(" ");
+    let dir = env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_string_lossy().to_string())).unwrap_or_default();
+    let op = wide("runas");
+    let file = wide(&exe);
+    let params_w = wide(&params);
+    let dir_w = wide(&dir);
+    let code = unsafe { ShellExecuteW(0, op.as_ptr(), file.as_ptr(), params_w.as_ptr(), dir_w.as_ptr(), 1) };
+    if (code as isize) > 32 { 0 } else { eprintln!("gamehud-app: se requiere elevación de administrador (UAC cancelado, código {code})."); 740 }
+}
+
 fn main() {
     let mut args: Vec<String> = env::args().collect();
     let _program = args.get(0).cloned().unwrap_or_else(|| "gamehud-app".to_string());
     let rest: Vec<String> = args.drain(1..).collect();
 
     if rest.iter().any(|a| a == "-h" || a == "--help") { print_help(); exit(0); }
+
+    let demo_mode = rest.iter().any(|a| a == "--demo" || a == "--snapshot" || a == "--dump-sensors");
+    let args_for_elev = rest.clone();
 
     // Native slice: --dump-sensors is demo-only in Python (GAMEHUD_DEMO/SIMU forced).
     if rest.iter().any(|a| a == "--dump-sensors") {
@@ -147,7 +186,17 @@ fn main() {
     }
 
     // Demo/snapshot modes must not require admin/UAC. Prefer Python source path over elevated legacy exe.
-    let prefer_python = rest.iter().any(|a| a == "--demo" || a == "--snapshot" || a == "--dump-sensors" || a == "--theme-screenshots");
+    let prefer_python = demo_mode || rest.iter().any(|a| a == "--theme-screenshots");
+
+    // Native monitor mode: if delegating to legacy exe and not admin, self-elevate (UAC) then exit.
+    #[cfg(windows)]
+    if !prefer_python && !is_admin() {
+        if let Some(_legacy_exe) = find_legacy_exe() {
+            let code = relaunch_self_elevated(&args_for_elev);
+            exit(code);
+        }
+    }
+
     let (program, mut prefix) = find_legacy(prefer_python);
     prefix.extend(rest.iter().cloned());
     let mut cmd = Command::new(&program);
