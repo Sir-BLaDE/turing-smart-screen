@@ -16,15 +16,15 @@ Port the real running program (`main.exe` behavior) to Rust with behavior parity
 ## Units / waves (high level)
 | Unit | State | Notes |
 |---|---|---|
-| gamehudctl CLI | done (pilot) | Rust binary verified against real install/files. |
-| shared diag/status/config reader | open | Extract/commonize for Rust front door. |
-| demo/snapshot/dump-sensors CLI mode | open | Must not touch hardware; easiest parity slice. |
-| config + theme model loader | open | Needs byte/semantic compatibility for GameHUD. |
+| gamehudctl CLI | done (pilot, local deploy) | Rust binary verified and installed locally (backup .bak). |
+| shared diag/status/config reader | partial | gamehudctl-rs reads status/diag/config/log; app has own minimal logic. |
+| demo/snapshot/dump-sensors CLI mode | partial | `--dump-sensors` and `--demo --snapshot` native in Rust (functional). Snapshot is not pixel-perfect vs Python demo. |
+| config + theme model loader | partial | Minimal YAML theme loader for demo snapshot (GameHUD subset). |
 | sensor runtime (AUTO/LHM/Python bridge) | open | Highest risk: pythonnet/LHM/Win32/admin. |
 | LCD USB TURZX protocol | open | High risk: pyusb/libusb behavior, reconnection. |
 | render/scheduler loop | open | Must preserve theme output. |
 | tray + Windows integration | open | pystray/win32api/task/autostart. |
-| full front door replacement (`main`) | open | Only after parity slices pass. |
+| full front door replacement (`main`) | partial (local) | Rust front door installed as `main.exe`; delegates real monitor runtime to `main_legacy.exe`. Auto-elevates only for monitor mode. |
 
 ## Decisions needed (blocking)
 - D1: Compatibility bar = behavior-compatible for TURZX GameHUD (not line-by-line Python internals). Recommended: yes.
