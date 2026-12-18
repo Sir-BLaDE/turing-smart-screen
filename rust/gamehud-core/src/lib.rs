@@ -85,12 +85,20 @@ pub struct TextCfg {
     pub font_size: Option<f32>,
     #[serde(rename = "FONT_COLOR")]
     pub font_color: Option<Color>,
+    #[serde(rename = "BACKGROUND_IMAGE")]
+    pub background_image: Option<String>,
+    #[serde(rename = "WIDTH")]
+    pub width: Option<u32>,
+    #[serde(rename = "HEIGHT")]
+    pub height: Option<u32>,
     #[serde(rename = "ANCHOR")]
     pub anchor: Option<String>,
     #[serde(rename = "FORMAT")]
     pub format: Option<String>,
     #[serde(rename = "SHOW_UNIT")]
     pub show_unit: Option<bool>,
+    #[serde(rename = "ALIGN")]
+    pub align: Option<String>,
 }
 #[derive(Debug, Deserialize, Default, Clone)]
 pub struct GraphCfg {
@@ -136,19 +144,35 @@ pub struct RenderContext {
 }
 
 pub fn demo_values() -> BTreeMap<String, String> {
-    // Values aligned to sensors_gamehud.py demo rows / common GameHUD expectations.
+    // Values aligned to sensors_gamehud.py demo rows (DEMO mode).
     let mut m = BTreeMap::new();
     m.insert("CPU.PERCENTAGE".into(), "35%".into());
     m.insert("CPU.TEMPERATURE".into(), "53°C".into());
     m.insert("GPU.PERCENTAGE".into(), "59%".into());
     m.insert("GPU.TEMPERATURE".into(), "59°C".into());
     m.insert("DATE.HOUR".into(), chrono::Local::now().format("%H:%M:%S").to_string());
-    // Common custom fields (best-effort; names must match theme keys)
-    for (k,v) in [
-        ("HudCoreRow0",""),("HudCoreRow1",""),("HudCoreRow2",""),
-        ("HudCpuClock","4800 MHz"),("HudCpuFan","1200 RPM"),("HudCpuVolt","1.22 V"),
-        ("HudGpuClock","2500 MHz"),("HudGpuFan","1500 RPM"),
-    ] { m.insert(k.into(), v.into()); }
+
+    // From _DEMO_ROWS / GameHUD demo formatting
+    m.insert("HudCpuClock".into(), "4850 MHz".into());
+    m.insert("HudCpuFan".into(), "N/D".into());   // matches Python demo
+    m.insert("HudCpuVolt".into(), "N/D".into());  // matches Python demo
+    m.insert("HudGpuClock".into(), "1950 MHz".into());
+    m.insert("HudGpuFan".into(), "1450 RPM".into());
+    m.insert("HudGpuMemClock".into(), " 9000 MHz".into());
+    m.insert("HudVram".into(), "12.0/24.0 GB  50%".into());
+
+    // POWER rows (HudVolt1-5) formatted like _Volt.as_string() in demo
+    m.insert("HudVolt1".into(), format!("{:<8}{:>9}", "+12V", "12.048 V"));
+    m.insert("HudVolt2".into(), format!("{:<8}{:>9}", "+5V", "5.027 V"));
+    m.insert("HudVolt3".into(), format!("{:<8}{:>9}", "VSoC", "1.187 V"));
+    m.insert("HudVolt4".into(), format!("{:<8}{:>9}", "CPU PWR", "87.4 W"));
+    m.insert("HudVolt5".into(), format!("{:<8}{:>9}", "GPU PWR", "143.6 W"));
+    m.insert("HudVolt6".into(), " ".into());
+
+    // Core rows unknown in this minimal renderer; leave empty to avoid wrong glyphs.
+    m.insert("HudCoreRow0".into(), "▆ ▃ ▇ ▁ ▄ ▄ ▆ ▇ ▆ ▃ ▆ ▇ ▆ ▄ ▃ ▆".into());
+    m.insert("HudCoreRow1".into(), "".into());
+    m.insert("HudCoreRow2".into(), "".into());
     m
 }
 
@@ -192,6 +216,13 @@ pub fn render_demo(theme_dir: &Path, res_dir: &Path) -> Result<RgbaImage, String
                         draw_text(&mut canvas, &ctx, &text, &v);
                     }
                 }
+                // draw custom graphs (HudVolt*, etc.) using demo ratios
+                if let Some(graph_val) = stat.get("GRAPH") {
+                    if let Ok(graph) = serde_yaml::from_value::<GraphCfg>(graph_val.clone()) {
+                        let ratio = demo_graph_ratio(name, &values);
+                        draw_graph(&mut canvas, &ctx, &graph, ratio);
+                    }
+                }
             }
         }
     }
@@ -208,6 +239,17 @@ pub fn render_demo(theme_dir: &Path, res_dir: &Path) -> Result<RgbaImage, String
 fn draw_metric(canvas: &mut RgbaImage, ctx: &RenderContext, metric: Option<&Metric>, value: &str) {
     if let Some(m) = metric {
         if let Some(t) = &m.text { draw_text(canvas, ctx, t, value); }
+    }
+}
+
+fn demo_graph_ratio(name: &str, _values: &BTreeMap<String, String>) -> f32 {
+    match name {
+        "HudVolt1" => 0.67, // 12V-ish
+        "HudVolt2" => 0.55, // 5V-ish
+        "HudVolt3" => 0.20, // 1.2V
+        "HudVolt4" => 0.35, // CPU power normalized demo
+        "HudVolt5" => 0.55, // GPU power normalized demo
+        _ => 0.0,
     }
 }
 
@@ -240,6 +282,27 @@ fn draw_graph(canvas: &mut RgbaImage, ctx: &RenderContext, g: &GraphCfg, ratio: 
 
 fn draw_text(canvas: &mut RgbaImage, ctx: &RenderContext, t: &TextCfg, value: &str) {
     if !t.show.unwrap_or(false) || value.is_empty() { return; }
+
+    // Restore background area if specified (matches Python behavior for text redraw).
+    if let Some(bg) = &t.background_image {
+        if let (Some(w), Some(h)) = (t.width, t.height) {
+            let p = ctx.theme_dir.join(bg);
+            if let Ok(bytes) = fs::read(&p) {
+                if let Ok(dynimg) = image::load_from_memory(&bytes) {
+                    let rgba = dynimg.to_rgba8();
+                    let x0 = t.x.max(0) as u32;
+                    let y0 = t.y.max(0) as u32;
+                    let bw = w.min(rgba.width().saturating_sub(x0));
+                    let bh = h.min(rgba.height().saturating_sub(y0));
+                    if bw > 0 && bh > 0 {
+                        let patch = imageops::crop_imm(&rgba, x0, y0, bw, bh).to_image();
+                        imageops::overlay(canvas, &patch, x0 as i64, y0 as i64);
+                    }
+                }
+            }
+        }
+    }
+
     let font_name = t.font.clone().unwrap_or_else(|| "roboto-mono/RobotoMono-Regular.ttf".into());
     let font_path = ctx.res_dir.join("fonts").join(font_name);
     let font_bytes = fs::read(&font_path).or_else(|_| fs::read(ctx.res_dir.join("fonts").join("roboto/Roboto-Regular.ttf"))).unwrap_or_default();
@@ -270,7 +333,7 @@ fn draw_text(canvas: &mut RgbaImage, ctx: &RenderContext, t: &TextCfg, value: &s
     match v {
         't' => { /* y is top */ }
         'm' => { y -= size / 2.0; }
-        'b' | 's' => { y -= size; }
+        's' | 'b' => { y -= size; }
         'a' => { y -= ascent; } // baseline-ish approximation
         _ => {}
     }
