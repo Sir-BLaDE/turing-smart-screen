@@ -1,6 +1,6 @@
 use serde::Serialize;
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, exit};
 
 #[derive(Serialize)]
@@ -13,7 +13,7 @@ fn print_help() {
     println!();
     println!("Turing System Monitor (Rust front door)");
     println!();
-    println!("Native: --help, --dump-sensors. Other modes delegate to legacy Python main.");
+    println!("Native: --help, --dump-sensors. Demo snapshot renders GameHUD natively when assets found; other modes delegate to legacy Python main.");
 }
 
 fn exe_dir() -> PathBuf {
@@ -55,6 +55,67 @@ fn find_legacy(prefer_python: bool) -> (String, Vec<String>) {
     (python, vec![main_py])
 }
 
+fn arg_value(args: &[String], name: &str) -> Option<String> {
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == name { return it.next().cloned(); }
+    }
+    None
+}
+
+fn find_theme_dir() -> Option<PathBuf> {
+    // explicit
+    if let Ok(v) = env::var("GAMEHUD_THEME_DIR") { let p=PathBuf::from(v); if p.join("theme.yaml").is_file() { return Some(p); } }
+    let dir = exe_dir();
+    let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let theme_name = env::var("GAMEHUD_THEME").unwrap_or_else(|_| "GameHUD".to_string());
+    for base in [&dir, &cwd] {
+        for rel in [format!("res/themes/{theme_name}"), format!("themes/{theme_name}"), "res/themes/GameHUD".into(), "themes/GameHUD".into()] {
+            let p = base.join(rel);
+            if p.join("theme.yaml").is_file() { return Some(p); }
+        }
+    }
+    None
+}
+
+fn find_res_dir(theme_dir: &Path) -> PathBuf {
+    // theme_dir is .../res/themes/GameHUD or .../themes/GameHUD
+    if let Some(parent) = theme_dir.parent() { // themes
+        if let Some(parent2) = parent.parent() { // res or root
+            if parent2.join("fonts").is_dir() { return parent2.to_path_buf(); }
+            if parent2.join("res").join("fonts").is_dir() { return parent2.join("res"); }
+        }
+    }
+    let dir = exe_dir();
+    if dir.join("res").join("fonts").is_dir() { return dir.join("res"); }
+    if dir.join("fonts").is_dir() { return dir; }
+    PathBuf::from("res")
+}
+
+fn try_native_snapshot(rest: &[String]) -> Option<i32> {
+    let wants_snapshot = rest.iter().any(|a| a == "--snapshot");
+    let demo = rest.iter().any(|a| a == "--demo") || env::var("GAMEHUD_DEMO").ok().as_deref()==Some("1") || env::var("GAMEHUD_SIMU").ok().as_deref()==Some("1");
+    if !wants_snapshot || !demo { return None; }
+    let out = arg_value(rest, "--snapshot")?;
+    let theme_dir = find_theme_dir()?;
+    let res_dir = find_res_dir(&theme_dir);
+    match gamehud_core::render_demo(&theme_dir, &res_dir) {
+        Ok(img) => {
+            if let Some(parent) = Path::new(&out).parent() { let _ = std::fs::create_dir_all(parent); }
+            if let Err(e) = img.save(&out) {
+                eprintln!("gamehud-app: no se pudo guardar snapshot {out}: {e}");
+                return Some(1);
+            }
+            println!("Snapshot guardado en {out}");
+            Some(0)
+        }
+        Err(e) => {
+            eprintln!("gamehud-app: render nativo falló ({e}), usando fallback Python");
+            None
+        }
+    }
+}
+
 fn main() {
     let mut args: Vec<String> = env::args().collect();
     let _program = args.get(0).cloned().unwrap_or_else(|| "gamehud-app".to_string());
@@ -76,6 +137,11 @@ fn main() {
         };
         println!("{}", serde_json::to_string_pretty(&out).unwrap());
         exit(0);
+    }
+
+    // Native slice: demo snapshot (no admin / no hardware)
+    if let Some(code) = try_native_snapshot(&rest) {
+        exit(code);
     }
 
     // Demo/snapshot modes must not require admin/UAC. Prefer Python source path over elevated legacy exe.
