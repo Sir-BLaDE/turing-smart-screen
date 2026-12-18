@@ -146,10 +146,11 @@ pub struct RenderContext {
 pub fn demo_values() -> BTreeMap<String, String> {
     // Values aligned to sensors_gamehud.py demo rows (DEMO mode).
     let mut m = BTreeMap::new();
-    m.insert("CPU.PERCENTAGE".into(), "35%".into());
-    m.insert("CPU.TEMPERATURE".into(), "53°C".into());
-    m.insert("GPU.PERCENTAGE".into(), "59%".into());
-    m.insert("GPU.TEMPERATURE".into(), "59°C".into());
+    // Stub/static sensor defaults used by demo mode
+    m.insert("CPU.PERCENTAGE".into(), "50%".into());
+    m.insert("CPU.TEMPERATURE".into(), "67°C".into());
+    m.insert("GPU.PERCENTAGE".into(), "50%".into());
+    m.insert("GPU.TEMPERATURE".into(), "67°C".into());
     m.insert("DATE.HOUR".into(), chrono::Local::now().format("%H:%M:%S").to_string());
 
     // From _DEMO_ROWS / GameHUD demo formatting
@@ -229,8 +230,8 @@ pub fn render_demo(theme_dir: &Path, res_dir: &Path) -> Result<RgbaImage, String
 
     // Simple demo graphs (static fill) if configured
     if let Some(stats) = &theme.stats {
-        if let Some(gpu) = &stats.gpu { if let Some(p) = &gpu.percentage { if let Some(g) = &p.graph { draw_graph(&mut canvas, &ctx, g, 0.59); } } }
-        if let Some(cpu) = &stats.cpu { if let Some(p) = &cpu.percentage { if let Some(g) = &p.graph { draw_graph(&mut canvas, &ctx, g, 0.35); } } }
+        if let Some(gpu) = &stats.gpu { if let Some(p) = &gpu.percentage { if let Some(g) = &p.graph { draw_graph(&mut canvas, &ctx, g, 0.50); } } }
+        if let Some(cpu) = &stats.cpu { if let Some(p) = &cpu.percentage { if let Some(g) = &p.graph { draw_graph(&mut canvas, &ctx, g, 0.50); } } }
     }
 
     Ok(canvas)
