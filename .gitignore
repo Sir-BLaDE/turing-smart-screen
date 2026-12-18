@@ -165,3 +165,6 @@ library/sensors/*.bak
 gamehud_final.py
 GAMEHUD_V12_SUMMARY.txt
 MAZINGER_INSTALLATION_COMPLETE.txt
+# Added by GameHUD Rust pilot
+/rust/*/target/
+/gamehudctl-rs.exe
